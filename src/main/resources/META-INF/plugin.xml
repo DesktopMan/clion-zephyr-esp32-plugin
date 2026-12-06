@@ -1,0 +1,51 @@
+<idea-plugin>
+  <id>no.auby.zephyr-esp32</id>
+  <name>Zephyr ESP32 Run &amp; Debug</name>
+  <vendor url="https://github.com/DesktopMan/clion-zephyr-esp32-plugin">Christian Auby</vendor>
+  <description><![CDATA[
+    Generates a CLion "GDB Server" debug profile and a "ESP32 plugin" run configuration from
+    Zephyr's <code>build/zephyr/runners.yaml</code> after a West project is loaded.
+    The OpenOCD server command line and the GDB connection script (including the runner's
+    <code>--gdb-init</code> commands) mirror what <code>west debugserver</code> / <code>west debug</code> do.
+  ]]></description>
+
+  <!-- https://plugins.jetbrains.com/docs/intellij/plugin-dependencies.html -->
+  <depends>com.intellij.modules.clion</depends>
+  <depends>com.intellij.clion</depends>
+  <depends>com.intellij.cmake</depends>
+  <depends>com.intellij.nativeDebug</depends>
+  <depends>com.intellij.clion.embedded</depends>
+  <dependencies>
+    <!-- GdbServerService (runs the "GDB Server" profile's server, i.e. OpenOCD); public content module. -->
+    <module name="intellij.clion.embedded.debugtargets"/>
+  </dependencies>
+
+  <projectListeners>
+    <listener topic="com.jetbrains.cidr.cpp.cmake.workspace.CMakeWorkspaceListener"
+              class="zephyrdebug.ZephyrReloadListener"/>
+    <listener topic="com.jetbrains.cidr.project.workspace.CidrWorkspaceListener"
+              class="zephyrdebug.ZephyrWorkspaceListener"/>
+    <listener topic="com.intellij.xdebugger.XDebuggerManagerListener"
+              class="zephyrdebug.ZephyrDebugServerStopper"/>
+  </projectListeners>
+
+  <applicationListeners>
+    <listener topic="com.intellij.ide.plugins.DynamicPluginListener"
+              class="zephyrdebug.Esp32PluginUnloadListener"/>
+  </applicationListeners>
+
+  <extensions defaultExtensionNs="cidr">
+    <!-- Puts the west venv's scripts dir (esptool, west) on PATH for CMake, builds (e.g. `flash`) and GDB. -->
+    <cppEnvironmentCustomizer implementation="zephyrdebug.ZephyrVenvEnvironmentCustomizer"/>
+  </extensions>
+
+  <extensions defaultExtensionNs="com.intellij">
+    <postStartupActivity implementation="zephyrdebug.ZephyrStartupActivity"/>
+    <!-- Run of the "ESP32 plugin" configuration only flashes (no GDB "load and run"), see Esp32RunRunner.kt. -->
+    <programRunner implementation="zephyrdebug.Esp32RunRunner" order="first"/>
+    <notificationGroup id="ESP32 plugin" displayType="BALLOON"/>
+    <!-- The plugin's log (INFO and above), see Esp32Console.kt. -->
+    <toolWindow id="ESP32 plugin" anchor="bottom" icon="AllIcons.Debugger.Console"
+                factoryClass="zephyrdebug.Esp32ConsoleToolWindowFactory"/>
+  </extensions>
+</idea-plugin>

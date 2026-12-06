@@ -1,0 +1,68 @@
+# Push a tag like v0.2.0 to build the plugin, attach it to a GitHub release and publish the
+# custom plugin repository (updatePlugins.xml) on GitHub Pages. CLion installs that point the
+# repository at https://desktopman.github.io/clion-zephyr-esp32-plugin/updatePlugins.xml then
+# get the update.
+#
+# One-time setup: repository Settings -> Pages -> Source: "GitHub Actions".
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write # create the release
+  pages: write
+  id-token: write # deploy to Pages
+  actions: read # deploy-pages looks up the uploaded artifact via the Actions API
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 25
+
+      # Restores ~/.gradle (including the downloaded CLion, ~2 GB) saved by build.yml on main. Tag runs
+      # can only read caches from the default branch, so this one doesn't save.
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Build, test and verify
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          ./gradlew buildPlugin test verifyPlugin -PpluginVersion="$VERSION"
+
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ZIP=$(ls build/distributions/*.zip)
+          echo "ZIP_NAME=$(basename "$ZIP")" >> "$GITHUB_ENV"
+          gh release create "$GITHUB_REF_NAME" "$ZIP" --title "$GITHUB_REF_NAME" --generate-notes
+
+      - name: Write updatePlugins.xml
+        run: |
+          mkdir -p site
+          python3 .github/scripts/update_plugins_xml.py build/tmp/patchPluginXml/plugin.xml \
+            "https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}/${ZIP_NAME}" \
+            site/updatePlugins.xml
+          cat site/updatePlugins.xml
+
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: site
+
+      - id: deploy
+        uses: actions/deploy-pages@v4
