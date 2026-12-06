@@ -27,7 +27,8 @@ import java.nio.file.Path
 private val LOG = logger<ZephyrDebugService>()
 
 /**
- * Regenerates the Zephyr debug profile (and the matching run configuration) from `build/zephyr/runners.yaml`.
+ * Regenerates the Zephyr debug profiles (and the matching run configuration) from `build/zephyr/runners.yaml`,
+ * or for sysbuild builds from each image's `runners.yaml` listed in `build/domains.yaml`.
  * Triggered after every CMake/West reload, which also happens when the board is changed.
  */
 @Service(Service.Level.PROJECT)
@@ -62,50 +63,91 @@ class ZephyrDebugService(private val project: Project, private val scope: Corout
         }
         val buildDirs = buildDirs()
         LOG.debug("Build dirs: ${buildDirs.joinToString { (dir, name) -> "$dir (CMake profile ${name ?: "none"})" }}")
+        val wanted = HashSet<String>()
+        // Stale configurations are only removed if every Zephyr build dir's configurations could be updated.
+        var allSynced = true
         for ((buildDir, cmakeProfileName) in buildDirs) {
-            val runnersYaml = buildDir.resolve(RunnersYaml.RELATIVE_PATH)
-            if (!Files.isRegularFile(runnersYaml)) {
-                LOG.debug("No $runnersYaml (not a Zephyr build dir, or not configured yet); skipped")
+            val build = try {
+                ZephyrBuild.detect(buildDir)
+            } catch (e: Exception) {
+                reportProblem(buildDir, "Could not read ${buildDir.resolve(ZephyrBuild.DOMAINS_YAML)}: ${e.message}")
+                continue
+            } ?: run {
+                LOG.debug("No ${ZephyrBuild.DOMAINS_YAML} or ${RunnersYaml.RELATIVE_PATH} in $buildDir (not a Zephyr build dir, or not configured yet); skipped")
                 continue
             }
-            val id = OpenOcdProfileBuilder.profileId(buildDir)
-            val profile = try {
-                generate(buildDir, runnersYaml)
-            } catch (e: ProfileGenerationException) {
-                // e.g. the board was switched to one without OpenOCD: don't leave a stale profile around.
-                if (writeIfChanged(localJson) { DebugProfilesJson.remove(it, id) }) {
-                    LOG.info("Removed debug profile $id from $localJson")
+            if (!build.isSysbuild) {
+                try {
+                    SysbuildHint.check(project, build, cmakeProfileName)
+                } catch (e: Exception) {
+                    if (e is kotlinx.coroutines.CancellationException) throw e
+                    LOG.warn("Could not check whether ${build.buildDir} should use sysbuild", e)
                 }
-                reportProblem(buildDir, "Zephyr debug profile not generated for ${buildDir.fileName}: ${e.message}")
+            } else {
+                LOG.info("Sysbuild build $buildDir: images ${build.images.joinToString { it.name + if (it.isDefault) " (default)" else "" }}")
+            }
+            val images = build.images.mapNotNull { image ->
+                generateImageProfile(localJson, build, image)?.let { ZephyrRunConfigUpdater.ImageRun(image, it) }
+            }
+            if (images.isEmpty()) {
+                allSynced = false
                 continue
             }
-            reportProblem(buildDir, null)
-            profile.tclPort?.let { tclPorts[profile.id] = it }
-            if (writeIfChanged(localJson) { DebugProfilesJson.upsert(it, profile.json) }) {
-                LOG.info("Debug profile '${profile.name}' written to $localJson")
-                LOG.debug(
-                    "Debug profile ${profile.id} from $runnersYaml\n" +
-                        "  server: ${profile.serverCommandLine.joinToString(" ")}\n" +
-                        "  gdb: ${profile.gdb}\n" +
-                        "  connection script: ${profile.connectionScript.joinToString(" | ")}\n" +
-                        "  elf: ${profile.elfFile}",
-                )
-            } else {
-                LOG.info("Debug profile '${profile.name}' is up to date")
-            }
-
             val start = System.currentTimeMillis()
-            if (awaitProfileLoaded(profile.id)) {
-                LOG.debug { "CLion loaded debug profile ${profile.id} after ${System.currentTimeMillis() - start} ms" }
-                val done = withContext(Dispatchers.EDT) { ZephyrRunConfigUpdater.update(project, profile, cmakeProfileName) }
-                if (!done) LOG.info("CMake target 'flash' not found; run configuration '${ZephyrRunConfigUpdater.NAME}' not updated")
+            val loaded = images.filter { awaitProfileLoaded(it.profile.id) }
+            for (missing in images - loaded.toSet()) {
+                LOG.warn("CLion did not pick up debug profile ${missing.profile.id} from $localJson")
+            }
+            LOG.debug { "CLion loaded ${loaded.size} debug profile(s) after ${System.currentTimeMillis() - start} ms" }
+            val done = withContext(Dispatchers.EDT) { ZephyrRunConfigUpdater.update(project, loaded, cmakeProfileName) }
+            if (done) {
+                wanted += loaded.map { it.name }
             } else {
-                LOG.warn("CLion did not pick up debug profile ${profile.id} from $localJson")
+                allSynced = false
+                LOG.info("CMake model not loaded yet; run configurations not updated")
             }
         }
+        // Run configurations of images that are gone (e.g. sysbuild was turned off, or the app was renamed).
+        if (allSynced && wanted.isNotEmpty()) withContext(Dispatchers.EDT) { ZephyrRunConfigUpdater.removeStale(project, wanted) }
     }
 
-    private suspend fun generate(buildDir: Path, runnersYaml: Path): GeneratedProfile {
+    /** Writes (or removes, if it can't be generated) the debug profile of one image. */
+    private suspend fun generateImageProfile(localJson: Path, build: ZephyrBuild, image: ZephyrImage): GeneratedProfile? {
+        val id = OpenOcdProfileBuilder.profileId(build, image)
+        val name = OpenOcdProfileBuilder.profileName(build.buildDir, image.name)
+        val runnersYaml = image.buildDir.resolve(RunnersYaml.RELATIVE_PATH)
+        val profile = try {
+            if (!Files.isRegularFile(runnersYaml)) throw ProfileGenerationException("$runnersYaml not found")
+            generate(image.buildDir, runnersYaml, id, name)
+        } catch (e: ProfileGenerationException) {
+            // e.g. the board was switched to one without OpenOCD: don't leave a stale profile around.
+            if (writeIfChanged(localJson) { DebugProfilesJson.remove(it, id) }) {
+                LOG.info("Removed debug profile $id from $localJson")
+            }
+            val message = "Zephyr debug profile not generated for ${image.name} (${image.buildDir}): ${e.message}"
+            // Only the default image is what Run/Debug use; other sysbuild images (e.g. a bootloader for another
+            // core or board) are just logged.
+            if (image.isDefault) reportProblem(image.buildDir, message) else LOG.info(message)
+            return null
+        }
+        reportProblem(image.buildDir, null)
+        profile.tclPort?.let { tclPorts[profile.id] = it }
+        if (writeIfChanged(localJson) { DebugProfilesJson.upsert(it, profile.json) }) {
+            LOG.info("Debug profile '${profile.name}' written to $localJson")
+            LOG.debug(
+                "Debug profile ${profile.id} from $runnersYaml\n" +
+                    "  server: ${profile.serverCommandLine.joinToString(" ")}\n" +
+                    "  gdb: ${profile.gdb}\n" +
+                    "  connection script: ${profile.connectionScript.joinToString(" | ")}\n" +
+                    "  elf: ${profile.elfFile}",
+            )
+        } else {
+            LOG.info("Debug profile '${profile.name}' is up to date")
+        }
+        return profile
+    }
+
+    private suspend fun generate(buildDir: Path, runnersYaml: Path, id: String, name: String): GeneratedProfile {
         val runners = RunnersYaml.read(runnersYaml)
         val dotConfigFile = buildDir.resolve("zephyr/.config")
         val dotConfig = if (Files.isRegularFile(dotConfigFile))
@@ -117,7 +159,7 @@ class ZephyrDebugService(private val project: Project, private val scope: Corout
         )
         // Espressif boards (those with the esp32 flash runner) need Espressif's OpenOCD.
         val openocdEsp32 = if ("esp32" in runners.runners) openocdEsp32(python) else null
-        return OpenOcdProfileBuilder.build(runners, buildDir, dotConfig, openocdEsp32) { gdb -> PythonGdb.find(gdb, python) }
+        return OpenOcdProfileBuilder.build(runners, buildDir, dotConfig, openocdEsp32, id, name) { gdb -> PythonGdb.find(gdb, python) }
     }
 
     /** `openocd-esp32` from the west venv, installed there first if missing. Null falls back to `runners.yaml`. */
@@ -147,8 +189,11 @@ class ZephyrDebugService(private val project: Project, private val scope: Corout
         }
     }
 
-    /** Ids of the debug profiles this plugin generates for the project's build dirs. */
-    fun profileIds(): Set<String> = buildDirs().mapTo(HashSet()) { OpenOcdProfileBuilder.profileId(it.first) }
+    /** Ids of the debug profiles this plugin generates for the project's build dirs (all sysbuild images). */
+    fun profileIds(): Set<String> = buildDirs().flatMapTo(HashSet()) { (dir, _) ->
+        val build = runCatching { ZephyrBuild.detect(dir) }.getOrNull()
+        build?.images?.map { OpenOcdProfileBuilder.profileId(build, it) } ?: listOf(OpenOcdProfileBuilder.profileId(dir))
+    }
 
     /** OpenOCD Tcl port of a generated profile. */
     fun tclPort(profileId: String): Int? = tclPorts[profileId]
@@ -198,7 +243,7 @@ class ZephyrDebugService(private val project: Project, private val scope: Corout
 
     private fun notify(message: String, type: NotificationType) {
         LOG.debug { "Notification ($type): $message" }
-        NotificationGroupManager.getInstance().getNotificationGroup("ESP32 plugin")
+        NotificationGroupManager.getInstance().getNotificationGroup(NOTIFICATION_GROUP_ID)
             .createNotification(message, type)
             .notify(project)
     }

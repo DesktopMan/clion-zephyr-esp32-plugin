@@ -18,7 +18,7 @@ class ZephyrReloadListener(private val project: Project) : CMakeWorkspaceListene
 
 /**
  * Covers opening a project whose CMake model is restored from cache: no reload happens then, but the workspace
- * reports `initialized` once its model (and the `flash` target) is available.
+ * reports `initialized` once its model (and its targets) is available.
  */
 class ZephyrWorkspaceListener(private val project: Project) : CidrWorkspaceListener {
     override fun initialized(workspace: CidrWorkspace) {

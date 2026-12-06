@@ -31,6 +31,8 @@ dependencies {
             "com.intellij.cmake",
             "com.intellij.nativeDebug",
             "com.intellij.clion.embedded",
+            // WestSettings: the "Enable sysbuild" action of SysbuildHint.kt.
+            "com.intellij.clion.west",
         )
         // Compile classpath only: these content modules are internal (namespace "jetbrains"), so plugin.xml
         // uses classic <depends> on their owning plugins instead (verified with ./gradlew verifyPlugin).

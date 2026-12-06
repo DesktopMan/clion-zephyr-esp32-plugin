@@ -13,7 +13,7 @@ import java.nio.file.Path
 
 /**
  * Puts the west Python environment's scripts directory (`bin/` on Linux/macOS, `Scripts\` on Windows) on `PATH`
- * for every process CLion starts with the toolchain environment (CMake, builds such as the `flash` target, GDB).
+ * for every process CLion starts with the toolchain environment (CMake, builds, GDB).
  * Zephyr's esp32 runner runs `esptool` from `PATH`, and CLion's West plugin only adds the venv to the `west`
  * processes it starts itself.
  *
@@ -44,7 +44,7 @@ class ZephyrVenvEnvironmentCustomizer : CPPEnvironmentCustomizer {
         val buildDirs = CMakeWorkspace.getInstance(project).profileInfos.map { it.generationDir.toPath() }
             .ifEmpty { listOfNotNull(project.basePath?.let { Path.of(it, "build") }) }
         return buildDirs
-            .filter { Files.isRegularFile(it.resolve(RunnersYaml.RELATIVE_PATH)) }
+            .filter { ZephyrBuild.isZephyrBuildDir(it) }
             .firstNotNullOfOrNull { pythonScriptsDir(it) }
     }
 
@@ -73,12 +73,14 @@ class ZephyrVenvEnvironmentCustomizer : CPPEnvironmentCustomizer {
         fun pythonExecutable(buildDir: Path): Path? {
             val cache = buildDir.resolve("CMakeCache.txt")
             if (!Files.isRegularFile(cache)) return null
-            val entries = parseCMakeCache(Files.readAllLines(cache))
-            val python = PYTHON_KEYS.firstNotNullOfOrNull { key ->
-                entries[key]?.split(';')?.firstOrNull()?.takeIf { it.isNotBlank() }
-            } ?: return null
-            return Path.of(python)
+            return pythonExecutable(parseCMakeCache(Files.readAllLines(cache)))
         }
+
+        /** @param cache entries of a `CMakeCache.txt` */
+        fun pythonExecutable(cache: Map<String, String>): Path? =
+            PYTHON_KEYS.firstNotNullOfOrNull { key ->
+                cache[key]?.split(';')?.firstOrNull()?.takeIf { it.isNotBlank() }
+            }?.let { Path.of(it) }
 
         /** `NAME:TYPE=value` lines of a CMakeCache.txt. */
         fun parseCMakeCache(lines: List<String>): Map<String, String> =

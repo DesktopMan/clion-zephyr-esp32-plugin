@@ -67,7 +67,7 @@ class OpenOcdProfileBuilderTest {
             profile.connectionScript,
         )
         assertEquals(buildDir.resolve("zephyr/zephyr.elf"), profile.elfFile)
-        assertEquals("ESP32 plugin", profile.name)
+        assertEquals("ESP32: blinky", profile.name)
 
         val json = profile.json
         assertEquals("generic-gdbserver", json["type"]!!.jsonPrimitive.content)

@@ -45,16 +45,38 @@ object OpenOcdProfileBuilder {
         UUID.nameUUIDFromBytes("zephyr-debug:${buildDir.toAbsolutePath().normalize()}".toByteArray()).toString()
 
     /**
+     * Id of an image's profile. The default image uses the west build dir's id, so the profile (and the run
+     * configuration's selection of it) stays the same when a project switches between plain and sysbuild builds.
+     */
+    fun profileId(build: ZephyrBuild, image: ZephyrImage): String =
+        profileId(if (image.isDefault) build.buildDir else image.buildDir)
+
+    /** Name of an image's run configuration, e.g. "ESP32: blinky" or "ESP32: mcuboot". */
+    fun configurationName(imageName: String): String = "ESP32: $imageName"
+
+    /**
+     * Name of an image's debug profile: its run configuration's name, plus the build dir name if it isn't `build`
+     * (profiles are per build dir), e.g. "ESP32: mcuboot [build-s3]".
+     */
+    fun profileName(westBuildDir: Path, imageName: String): String {
+        val dir = westBuildDir.fileName?.toString()?.takeIf { it != "build" }
+        return configurationName(imageName) + if (dir == null) "" else " [$dir]"
+    }
+
+    /**
      * @param dotConfig parsed `build/zephyr/.config`
      * @param pythonGdb replaces the GDB client from `runners.yaml` by a Python-enabled one (see [PythonGdb])
      * @param openocdEsp32 replaces `config.openocd` (the Zephyr SDK's OpenOCD) and its `config.openocd_search`
      *   scripts dir by Espressif's OpenOCD (see [OpenOcdEsp32])
+     * @param buildDir the image's build dir (holding `zephyr/zephyr.elf`)
      */
     fun build(
         runners: RunnersYaml,
         buildDir: Path,
         dotConfig: Map<String, String>,
         openocdEsp32: Path? = null,
+        id: String = profileId(buildDir),
+        name: String = profileName(buildDir, ZephyrBuild.appName(buildDir)),
         pythonGdb: (gdb: String) -> PythonGdb? = { null },
     ): GeneratedProfile {
         val runner = runners.debugRunner
@@ -110,13 +132,9 @@ object OpenOcdProfileBuilder {
         server += listOf("-c", args.last("--cmd-reset-halt") ?: DEFAULT_RESET_HALT_CMD)
 
         // --- GDB client: do_attach_debug_rtt('debug') ---
-        // Flashing is done by the run configuration's `flash` build target, so `-ex load` is not repeated here.
+        // Flashing is done by the run configuration's `west flash` step, so `-ex load` is not repeated here.
         val gdbPort = args.last("--gdb-client-port") ?: args.last("--gdb-port") ?: DEFAULT_GDB_PORT
         val connectionScript = listOf("target extended-remote :$gdbPort") + args.all("--gdb-init")
-
-        val buildName = buildDir.fileName?.toString()
-        val name = "ESP32 plugin" + if (buildName != null && buildName != "build") " [$buildName]" else ""
-        val id = profileId(buildDir)
 
         val json = buildJsonObject {
             put("id", id)

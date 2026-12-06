@@ -22,8 +22,15 @@ import java.util.logging.Level
 import java.util.logging.LogRecord
 import java.util.logging.Logger
 
+/** The plugin's tool window and notification group (ids are also shown as their names); see plugin.xml. */
+// No "&": IntelliJ reads it as a mnemonic marker in action texts (View | Tool Windows) but not in the tool window
+// header, so it can't be shown correctly in both.
+const val TOOL_WINDOW_ID = "ESP32 Run and Debug"
+const val NOTIFICATION_GROUP_ID = TOOL_WINDOW_ID
+
 /**
- * Shows the plugin's log (INFO and above) in the "ESP32 plugin" tool window, in addition to idea.log.
+ * Shows the plugin's log (INFO and above) in the "ESP32 Run and Debug" tool window ([TOOL_WINDOW_ID]), in addition
+ * to idea.log.
  *
  * The platform logs through java.util.logging with category `#zephyrdebug.<Class>`, so a handler on the
  * `#zephyrdebug` logger receives everything the plugin logs, without changing the log calls.

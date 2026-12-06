@@ -1,0 +1,13 @@
+default: sysbuild-ipm-esp32
+build_dir: /work/ipm/build
+domains:
+  - name: sysbuild-ipm-esp32
+    build_dir: /work/ipm/build/sysbuild-ipm-esp32
+  - name: mcuboot
+    build_dir: /work/ipm/build/mcuboot
+  - name: ipm_esp32_remote
+    build_dir: /work/ipm/build/ipm_esp32_remote
+flash_order:
+  - mcuboot
+  - sysbuild-ipm-esp32
+  - ipm_esp32_remote

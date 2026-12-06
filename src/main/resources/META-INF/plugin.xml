@@ -1,10 +1,11 @@
 <idea-plugin>
   <id>no.auby.zephyr-esp32</id>
-  <name>Zephyr ESP32 Run &amp; Debug</name>
+  <name>Zephyr ESP32 Run and Debug</name>
   <vendor url="https://github.com/DesktopMan/clion-zephyr-esp32-plugin">Christian Auby</vendor>
   <description><![CDATA[
-    Generates a CLion "GDB Server" debug profile and a "ESP32 plugin" run configuration from
-    Zephyr's <code>build/zephyr/runners.yaml</code> after a West project is loaded.
+    Generates a CLion "GDB Server" debug profile and an "ESP32: &lt;app&gt;" run configuration from
+    Zephyr's <code>build/zephyr/runners.yaml</code> after a West project is loaded (for sysbuild builds: one of each
+    per image in <code>build/domains.yaml</code>). Run and Debug build and then flash with <code>west flash</code>.
     The OpenOCD server command line and the GDB connection script (including the runner's
     <code>--gdb-init</code> commands) mirror what <code>west debugserver</code> / <code>west debug</code> do.
   ]]></description>
@@ -15,6 +16,7 @@
   <depends>com.intellij.cmake</depends>
   <depends>com.intellij.nativeDebug</depends>
   <depends>com.intellij.clion.embedded</depends>
+  <depends>com.intellij.clion.west</depends>
   <dependencies>
     <!-- GdbServerService (runs the "GDB Server" profile's server, i.e. OpenOCD); public content module. -->
     <module name="intellij.clion.embedded.debugtargets"/>
@@ -35,17 +37,19 @@
   </applicationListeners>
 
   <extensions defaultExtensionNs="cidr">
-    <!-- Puts the west venv's scripts dir (esptool, west) on PATH for CMake, builds (e.g. `flash`) and GDB. -->
+    <!-- Puts the west venv's scripts dir (esptool, west) on PATH for CMake, builds and GDB. -->
     <cppEnvironmentCustomizer implementation="zephyrdebug.ZephyrVenvEnvironmentCustomizer"/>
   </extensions>
 
   <extensions defaultExtensionNs="com.intellij">
     <postStartupActivity implementation="zephyrdebug.ZephyrStartupActivity"/>
-    <!-- Run of the "ESP32 plugin" configuration only flashes (no GDB "load and run"), see Esp32RunRunner.kt. -->
+    <!-- Run of the plugin's "ESP32: …" configurations only flashes (no GDB "load and run"), see Esp32RunRunner.kt. -->
     <programRunner implementation="zephyrdebug.Esp32RunRunner" order="first"/>
-    <notificationGroup id="ESP32 plugin" displayType="BALLOON"/>
+    <!-- The "West flash" before-launch step of the plugin's configurations, see WestFlash.kt. -->
+    <stepsBeforeRunProvider implementation="zephyrdebug.WestFlashBeforeRunTaskProvider"/>
+    <notificationGroup id="ESP32 Run and Debug" displayType="BALLOON"/>
     <!-- The plugin's log (INFO and above), see Esp32Console.kt. -->
-    <toolWindow id="ESP32 plugin" anchor="bottom" icon="AllIcons.Debugger.Console"
+    <toolWindow id="ESP32 Run and Debug" anchor="bottom" icon="AllIcons.Debugger.Console"
                 factoryClass="zephyrdebug.Esp32ConsoleToolWindowFactory"/>
   </extensions>
 </idea-plugin>
