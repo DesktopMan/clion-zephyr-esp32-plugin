@@ -1,0 +1,6 @@
+<!-- Loaded only if the Serial Port Monitor plugin is installed; see plugin.xml. -->
+<idea-plugin>
+  <extensions defaultExtensionNs="zephyrdebug">
+    <flashPortGuard implementation="zephyrdebug.SerialMonitorFlashPortGuard"/>
+  </extensions>
+</idea-plugin>

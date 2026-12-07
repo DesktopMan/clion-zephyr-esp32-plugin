@@ -125,7 +125,10 @@ class WestFlashBeforeRunTaskProvider : BeforeRunTaskProvider<WestFlashBeforeRunT
             if (!project.isDisposed) ToolWindowManager.getInstance(project).getToolWindow(TOOL_WINDOW_ID)?.show()
         }
         val start = System.currentTimeMillis()
-        for (commandLine in commandLines) {
+        var released = emptyList<FlashPortGuard.Released>()
+        for ((index, commandLine) in commandLines.withIndex()) {
+            // Before `west flash` (after the build): esptool needs the serial port to itself.
+            if (index == commandLines.lastIndex) released = FlashPortGuard.releaseAll(project)
             // Logged at INFO, so it also appears in the tool window above the command's output.
             LOG.info("Running ${commandLine.commandLineString}")
             val exitCode = try {
@@ -146,6 +149,18 @@ class WestFlashBeforeRunTaskProvider : BeforeRunTaskProvider<WestFlashBeforeRunT
         }
         // esptool's last line is "Hard resetting via RTS pin...", which reads as if it's still busy.
         LOG.info("Flashed successfully in ${"%.1f".format((System.currentTimeMillis() - start) / 1000.0)} s")
+        // Failed or cancelled flashes leave the ports closed. Restoring waits for the port, so don't hold up the launch.
+        if (released.isNotEmpty()) {
+            ApplicationManager.getApplication().executeOnPooledThread {
+                for (r in released) {
+                    try {
+                        r.restore()
+                    } catch (e: Exception) {
+                        LOG.warn("Could not reopen serial ports after flashing", e)
+                    }
+                }
+            }
+        }
         return true
     }
 

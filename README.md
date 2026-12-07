@@ -23,6 +23,8 @@ Sysbuild projects are supported too: the plugin reads `build/domains.yaml` and e
 - **Sysbuild:** every image gets its own run configuration and debug profile, e.g. `ESP32: mcuboot`; the default
   image's configuration is selected. Each one builds and flashes all images (in `flash_order`, like `west flash`)
   and debugs its own image.
+- **Frees the serial port for flashing**: connected tabs of CLion's Serial Monitor are disconnected before
+  `west flash` (esptool needs the port to itself) and reconnected and shown after a successful flash.
 - **Puts the west venv on `PATH`** for CMake, builds and GDB, so tools like `esptool` are found.
 - **Uses the Python-enabled `*-gdb-py`** from the Zephyr SDK when the venv's Python can support it, avoiding
   CLion's "Error during python setup".

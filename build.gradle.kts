@@ -34,6 +34,9 @@ dependencies {
             // WestSettings: the "Enable sysbuild" action of SysbuildHint.kt.
             "com.intellij.clion.west",
         )
+        // Optional dependency (marketplace plugin): Serial Monitor tabs are closed while flashing, see
+        // SerialMonitorFlashPortGuard.kt.
+        plugin("SerialPortMonitor", providers.gradleProperty("serialPortMonitorVersion").get())
         // Compile classpath only: these content modules are internal (namespace "jetbrains"), so plugin.xml
         // uses classic <depends> on their owning plugins instead (verified with ./gradlew verifyPlugin).
         bundledModules(

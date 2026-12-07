@@ -17,10 +17,17 @@
   <depends>com.intellij.nativeDebug</depends>
   <depends>com.intellij.clion.embedded</depends>
   <depends>com.intellij.clion.west</depends>
+  <!-- CLion's Serial Monitor: its tabs are disconnected while flashing, see SerialMonitorFlashPortGuard.kt. -->
+  <depends optional="true" config-file="zephyr-serial-monitor.xml">SerialPortMonitor</depends>
   <dependencies>
     <!-- GdbServerService (runs the "GDB Server" profile's server, i.e. OpenOCD); public content module. -->
     <module name="intellij.clion.embedded.debugtargets"/>
   </dependencies>
+
+  <extensionPoints>
+    <!-- Frees serial ports for west flash, see FlashPortGuard.kt. -->
+    <extensionPoint qualifiedName="zephyrdebug.flashPortGuard" interface="zephyrdebug.FlashPortGuard" dynamic="true"/>
+  </extensionPoints>
 
   <projectListeners>
     <listener topic="com.jetbrains.cidr.cpp.cmake.workspace.CMakeWorkspaceListener"
